@@ -67,7 +67,7 @@ async def upsert_user(user_id: int, username: str | None, full_name: str) -> Non
         await db.execute(
             """
             INSERT INTO broadcast_chats (chat_id, chat_type, title)
-            VALUES (?, 'user', ?)
+            VALUES (?, ?, ?)
             ON CONFLICT(chat_id) DO UPDATE SET
                 chat_type = excluded.chat_type,
                 title = excluded.title
