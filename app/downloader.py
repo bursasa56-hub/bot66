@@ -111,7 +111,20 @@ def _find_photos(info: dict) -> list[str]:
     return unique
 
 
-def _download_sync(url: str, dest_dir: Path) -> DownloadResult:
+def _human_error(raw: str) -> str:
+    text = raw.lower()
+    if "private" in text or "login" in text or "sign in" in text or "cookies" in text:
+        return "Видео недоступно без авторизации или скрыто (например, ограничение 18+)."
+    if "unavailable" in text or "not available" in text:
+        return "Видео недоступно. Проверьте ссылку."
+    if "copyright" in text or "removed" in text:
+        return "Видео удалено или заблокировано."
+    if "unsupported url" in text:
+        return "Такая ссылка не поддерживается. Пришли ссылку на видео TikTok или YouTube."
+    return "Не удалось скачать видео. Проверьте ссылку и попробуйте ещё раз."
+
+
+def _download_sync(url: str, dest_dir: Path) -> tuple[DownloadResult, list[str]]:
     dest_dir.mkdir(parents=True, exist_ok=True)
     job_id = uuid.uuid4().hex
     opts = _ydl_opts(str(dest_dir / f"{job_id}.%(ext)s"))
