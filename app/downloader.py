@@ -147,7 +147,7 @@ def _download_sync(url: str, dest_dir: Path) -> DownloadResult:
                 "Видео слишком большое для Telegram (лимит бота — 50 МБ). "
                 "Попробуйте другое видео или более короткое."
             )
-        return DownloadResult(kind="video", title=title[:200], source=source, path=path)
+        return DownloadResult(kind="video", title=title[:200], source=source, path=path), []
 
     # Если видео нет — пробуем TikTok-слайдшоу (фото).
     photo_urls = _find_photos(info)

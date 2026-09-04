@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from html import escape
 
 from aiogram import F, Router
@@ -23,6 +24,7 @@ from app.downloader import (
 from app.subscriptions import missing_channels
 
 router = Router()
+log = logging.getLogger(__name__)
 busy_users: set[int] = set()
 busy_lock = asyncio.Lock()
 
@@ -188,6 +190,7 @@ async def handle_link(message: Message) -> None:
     except DownloadError as exc:
         await status.edit_text(str(exc))
     except Exception:
+        log.exception("Failed to process url %s", url)
         await status.edit_text("Не получилось отправить контент. Попробуй другую ссылку.")
     finally:
         async with busy_lock:
