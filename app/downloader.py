@@ -121,6 +121,8 @@ def _human_error(raw: str) -> str:
         return "Видео удалено или заблокировано."
     if "unsupported url" in text:
         return "Такая ссылка не поддерживается. Пришли ссылку на видео TikTok или YouTube."
+    if "blocked" in text or "bot" in text:
+        return "Сервис временно блокирует скачивание. Попробуй другое видео или позже."
     return "Не удалось скачать видео. Проверьте ссылку и попробуйте ещё раз."
 
 
@@ -192,7 +194,119 @@ async def _download_photos(urls: list[str], dest_dir: Path) -> list[Path]:
     return photos
 
 
+_SSSTIK_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/122.0.0.0 Safari/537.36"
+)
+
+
+async def _ssstik_resolve(url: str, session: aiohttp.ClientSession) -> str:
+    """Получить HTML со ссылками на скачивание от ssstik.io."""
+    async with session.get(
+        "https://ssstik.io/en",
+        timeout=aiohttp.ClientTimeout(total=60),
+    ) as resp:
+        page = await resp.text()
+    token = re.search(r'tt\s*[:=]\s*"([^"]+)"', page) or re.search(
+        r"tt\s*[:=]\s*'([^']+)'", page
+    )
+    if not token:
+        raise DownloadError("Сервис скачивания TikTok временно недоступен. Попробуй позже.")
+
+    headers = {
+        "HX-Request": "true",
+        "HX-Target": "target",
+        "HX-Current-URL": "https://ssstik.io/en",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+    }
+    data = {"id": url, "locale": "en", "tt": token.group(1)}
+    async with session.post(
+        "https://ssstik.io/abc?url=dl",
+        data=data,
+        headers=headers,
+        timeout=aiohttp.ClientTimeout(total=60),
+    ) as resp:
+        return await resp.text()
+
+
+def _parse_ssstik(result: str) -> tuple[str | None, list[str], str]:
+    """Достать ссылку на видео без водяного знака или список фото."""
+    import html as html_module
+
+    result = html_module.unescape(result)
+
+    title = "TikTok"
+    title_match = re.search(r'<p class="maintext">(.*?)</p>', result, re.DOTALL)
+    if title_match:
+        title = re.sub(r"<[^>]+>", "", title_match.group(1)).strip() or "TikTok"
+
+    video_match = re.search(r'href="(https://tikcdn\.io/ssstik/\d+[^"]*)"', result)
+    if video_match:
+        return video_match.group(1), [], title
+
+    avatar = re.search(r'<img class="result_author" src="([^"]+)"', result)
+    avatar_url = avatar.group(1) if avatar else None
+    photos = []
+    for img in re.findall(r'<img[^>]+src="(https://tikcdn\.io/[^"]+)"', result):
+        if img != avatar_url and img not in photos:
+            photos.append(img)
+    return None, photos, title
+
+
+async def _fetch_tiktok(url: str, dest_dir: Path) -> DownloadResult:
+    """Скачивание TikTok через ssstik.io (без водяного знака, обходит блок IP)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    headers = {"User-Agent": _SSSTIK_UA}
+    try:
+        async with aiohttp.ClientSession(headers=headers) as session:
+            result_html = ""
+            for attempt in range(2):
+                result_html = await _ssstik_resolve(url, session)
+                if result_html.strip():
+                    break
+                await asyncio.sleep(2)
+
+            video_url, photo_urls, title = _parse_ssstik(result_html)
+
+            if video_url:
+                path = dest_dir / f"{uuid.uuid4().hex}.mp4"
+                async with session.get(
+                    video_url,
+                    timeout=aiohttp.ClientTimeout(total=300),
+                ) as resp:
+                    if resp.status != 200:
+                        raise DownloadError("Не удалось скачать видео. Попробуй ещё раз.")
+                    content = await resp.read()
+                if not content:
+                    raise DownloadError("Получен пустой файл.")
+                if len(content) > TELEGRAM_MAX_BYTES:
+                    raise DownloadError(
+                        "Видео слишком большое для Telegram (лимит бота — 50 МБ). "
+                        "Попробуйте другое видео или более короткое."
+                    )
+                path.write_bytes(content)
+                return DownloadResult(kind="video", title=title[:200], source="TikTok", path=path)
+
+            if photo_urls:
+                photos = await _download_photos(photo_urls, dest_dir)
+                if not photos:
+                    raise DownloadError("Не удалось скачать фото.")
+                return DownloadResult(kind="photos", title=title[:200], source="TikTok", photos=photos)
+    except DownloadError:
+        raise
+    except Exception as exc:
+        raise DownloadError("Сервис скачивания TikTok временно недоступен. Попробуй позже.") from exc
+
+    raise DownloadError(
+        "TikTok не отдал контент по этой ссылке. Пост может быть удалён, скрыт или ограничен."
+    )
+
+
 async def download_video(url: str) -> DownloadResult:
+    if "tiktok" in url.lower():
+        return await _fetch_tiktok(url, DOWNLOAD_DIR)
+
     result, photo_urls = await asyncio.to_thread(_download_sync, url, DOWNLOAD_DIR)
     if result.kind == "photos" and photo_urls:
         photos = await _download_photos(photo_urls, DOWNLOAD_DIR)
