@@ -159,17 +159,21 @@ async def handle_link(message: Message) -> None:
     try:
         result = await download_video(url)
         try:
+            bot_username = (await message.bot.get_me()).username
+            credit_line = f"\n\nСкачано через: @{bot_username}"
             if result.kind == "photos" and result.photos:
                 media = [
                     InputMediaPhoto(media=FSInputFile(photo))
                     for photo in result.photos[:10]
                 ]
                 if media:
-                    media[0].caption = f"{result.source}: {escape(result.title)}"
+                    media[0].caption = (
+                        f"{result.source}: {escape(result.title)}{credit_line}"
+                    )
                 await message.answer_media_group(media=media)
                 await status.delete()
             elif result.kind == "video" and result.path:
-                caption = f"{result.source}: {escape(result.title)}"
+                caption = f"{result.source}: {escape(result.title)}{credit_line}"
                 filename = f"{result.source}.mp4"
                 try:
                     await message.answer_video(
