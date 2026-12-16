@@ -65,6 +65,21 @@ def _source_name(url: str) -> str:
     return "видео"
 
 
+def _format_selector() -> str:
+    # H.264 (avc1) + AAC (m4a) до 1080p — Telegram проигрывает такой MP4
+    # без перекодирования. VP9/AV1 Telegram перекодирует на лету -> потеря качества.
+    limit = TELEGRAM_MAX_BYTES
+    return (
+        f"bestvideo[vcodec^=avc1][height<=1080][filesize<{limit}]+bestaudio[ext=m4a]/"
+        f"bestvideo[vcodec^=avc1][height<=1080]+bestaudio/"
+        f"bestvideo[vcodec^=avc1][filesize<{limit}]+bestaudio/"
+        f"best[vcodec^=avc1][filesize<{limit}]/"
+        f"best[ext=mp4][filesize<{limit}]/"
+        f"best[filesize<{limit}]/"
+        "bv*+ba/b"
+    )
+
+
 def _ydl_opts(outtmpl: str) -> dict:
     return {
         "outtmpl": outtmpl,
@@ -77,15 +92,7 @@ def _ydl_opts(outtmpl: str) -> dict:
         "socket_timeout": 30,
         "merge_output_format": "mp4",
         "restrictfilenames": True,
-        "format": (
-            "bestvideo[ext=mp4][height<=720][filesize<48M]+bestaudio[ext=m4a]/"
-            "bestvideo[height<=720][filesize<48M]+bestaudio/"
-            "best[ext=mp4][height<=720][filesize<48M]/"
-            "best[height<=720][filesize<48M]/"
-            "best[ext=mp4][filesize<48M]/"
-            "best[filesize<48M]/"
-            "bv*+ba/b"
-        ),
+        "format": _format_selector(),
         "http_headers": {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -318,9 +325,17 @@ async def _fetch_tiktok(url: str, dest_dir: Path) -> DownloadResult:
                         return DownloadResult(
                             kind="photos", title=title[:200], source="TikTok", photos=photos
                         )
-                play = data.get("hdplay") or data.get("play")
+                hd = data.get("hdplay")
+                play = hd or data.get("play")
                 if play:
-                    path = await _download_tiktok_file(session, play, dest_dir)
+                    try:
+                        path = await _download_tiktok_file(session, play, dest_dir)
+                    except DownloadError as exc:
+                        # HD не влез в лимит Telegram — пробуем лёгкую версию
+                        sd = data.get("play")
+                        if not hd or not sd or sd == play or "слишком большое" not in str(exc):
+                            raise
+                        path = await _download_tiktok_file(session, sd, dest_dir)
                     return DownloadResult(kind="video", title=title[:200], source="TikTok", path=path)
 
             # Запасной путь: ssstik.io (без водяного знака, обходит блок IP)
